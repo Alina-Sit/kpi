@@ -1,0 +1,36 @@
+%% Сценарій 2а. Оплата прискореної доставки не вдалася
+%% EARS: 10, 11, 16; критерії лаби 1: 8, 11
+sequenceDiagram
+    autonumber
+    actor R as Читач
+    participant UI as Веб-клієнт
+    participant RS as ReservationService
+    participant DP as DeliveryPlanner
+    participant Pay as Платіжний сервіс
+    participant Res as Reservation (repo)
+    participant Del as Delivery (repo)
+
+    Note over R,RS: Розрахунок вартості такий самий, як у сценарії 2, кроки 1–11
+    R->>UI: підтверджує оплату прискореної доставки в бібліотеку Б
+    UI->>+RS: submitReservation(copyId, termDays, type=express, pickupPointId=Б, paymentToken)
+    RS->>RS: validateUser() + checkEligibility() (як у сценарії 1) → eligible = true
+    RS->>+Pay: charge(paymentToken, amount = cost)
+    Pay-->>-RS: PaymentResult(status)
+
+    alt оплата не пройшла (status = declined)
+        RS->>+DP: estimateSpeed(slow, from = А, to = Б)
+        DP-->>-RS: speed (30–60 днів)
+        RS->>RS: fallbackToSlow(той самий pickupPointId = Б) (EARS-11)
+        critical одна транзакція БД
+            RS->>+Res: create(userId, copyId, start_date = сьогодні, end_date = сьогодні + termDays)
+            Res-->>-RS: reservationId
+            RS->>+Del: create(type = slow, speed, cost = 0, pickupPointId = Б, reservationId)
+            Del-->>-RS: deliveryId
+        end
+        Note over RS,Del: Payment не створюється: сума до сплати 0 (критерій 11 лаби 1)
+        RS-->>UI: 201 ReservationCreated(reservationId, deliveryType = slow)
+        UI-->>R: «Оплата не пройшла. Бронь оформлено з безкоштовною повільною доставкою»
+    else оплата пройшла
+        Note over RS: далі як у сценарії 2
+    end
+    deactivate RS
