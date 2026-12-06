@@ -1,0 +1,170 @@
+@startuml component-diagram
+' Компонентна модель онлайн-бібліотеки (lab-5)
+' Трасування: дані — lab-1, вимоги — lab-2, взаємодія — lab-3, процес — lab-4
+' Нотація: Компонент - Інтерфейс = provided (lollipop); Компонент ..> Інтерфейс = required
+' Інтерфейси репозиторіїв (11 шт.) згорнуто в один I*Repository; повний перелік у spec.md, 2.4
+skinparam componentStyle uml2
+skinparam shadowing false
+skinparam linetype polyline
+skinparam nodesep 30
+skinparam ranksep 70
+skinparam rectangle {
+  BorderThickness 2
+}
+skinparam component {
+  BackgroundColor<<external>> #FFF4E0
+  BorderColor<<external>> #D9822B
+}
+left to right direction
+
+' ===== Актори поза межею (lab-2) =====
+actor "Незареєстрований\nкористувач" as Unreg
+actor "Читач / Автор" as Reader
+actor "Бібліотекар" as Librarian
+
+' ===== Межа системи =====
+rectangle "Онлайн-бібліотека" as SYS {
+
+  package "UI" {
+    component [Веб-клієнт] as WebUI
+  }
+
+  package "API" {
+    component [REST API] as RestApi
+    interface "REST API\n(HTTPS)" as IREST
+    interface "IArrivalCallback" as IArrival
+    RestApi - IREST
+    RestApi - IArrival
+  }
+
+  package "Сервіси" {
+    together {
+      component [AuthService] as Auth
+      interface IAuth
+    }
+    Auth -down- IAuth
+
+    together {
+      component [ReservationService] as Res
+      interface IReservation
+    }
+    Res -down- IReservation
+
+    together {
+      component [PurchaseService] as Pur
+      interface IPurchase
+    }
+    Pur -down- IPurchase
+
+    together {
+      component [CirculationService] as Circ
+      interface ICirculation
+    }
+    Circ -down- ICirculation
+
+    together {
+      component [CatalogService] as Cat
+      interface ICatalog
+    }
+    Cat -down- ICatalog
+
+    together {
+      component [ReadingService] as Read
+      interface IReading
+    }
+    Read -down- IReading
+
+    together {
+      component [DeliveryService] as Del
+      interface IDelivery
+    }
+    Del -down- IDelivery
+
+    together {
+      component [PaymentAdapter] as PayA
+      interface IPayment
+    }
+    PayA -down- IPayment
+
+    together {
+      component [NotificationService] as Notif
+      interface INotify
+    }
+    Notif -down- INotify
+
+    component [ReminderScheduler] as Sched
+  }
+
+  package "Data Access" {
+    component [Репозиторії] as DA
+    interface "I*Repository\n(11 інтерфейсів,\nпо сутностях ER)" as IRepo
+    DA -- IRepo
+  }
+
+  package "БД" {
+    database "Реляційна БД" as DB
+    interface SQL
+    DB - SQL
+  }
+}
+
+' ===== Зовнішні інтеграції =====
+rectangle "Зовнішні системи" as EXT {
+  component [Платіжний сервіс] as PayExt <<external>>
+  interface IPaymentProvider
+  PayExt - IPaymentProvider
+
+  component [Служба доставки] as DelExt <<external>>
+  interface IDeliveryQuote
+  DelExt - IDeliveryQuote
+
+  component [Файлове сховище] as FS <<external>>
+  interface IFileStorage
+  FS - IFileStorage
+}
+
+' ===== Актори -> UI =====
+Unreg --> WebUI
+Reader --> WebUI
+Librarian --> WebUI
+
+' ===== UI / API =====
+WebUI ..> IREST
+DelExt ..> IArrival : notifyArrival\n(EARS-12)
+RestApi ..> IAuth
+RestApi ..> IReservation
+RestApi ..> IPurchase
+RestApi ..> ICirculation
+RestApi ..> ICatalog
+RestApi ..> IReading
+RestApi ..> IDelivery
+
+' ===== Сервіси -> сервіси =====
+Res ..> IDelivery
+Res ..> IPayment : EARS-10, 11
+Pur ..> IDelivery
+Pur ..> IPayment
+Circ ..> IPayment
+Sched ..> INotify : EARS-15
+
+' ===== Сервіси -> зовнішні системи =====
+PayA ..> IPaymentProvider : charge / refund,\nтайм-аут 10 с
+Del ..> IDeliveryQuote : calculateCost
+Cat ..> IFileStorage
+Read ..> IFileStorage
+
+' ===== Сервіси -> Data Access =====
+Auth ..> IRepo
+Res ..> IRepo
+Pur ..> IRepo
+Circ ..> IRepo
+Cat ..> IRepo
+Read ..> IRepo
+Del ..> IRepo
+PayA ..> IRepo
+Notif ..> IRepo
+Sched ..> IRepo
+
+' ===== Data Access -> БД =====
+DA ..> SQL
+@enduml

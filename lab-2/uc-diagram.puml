@@ -1,0 +1,63 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+skinparam defaultFontName DejaVu Sans
+
+actor "Незареєстрований\nкористувач" as Unreg
+actor "Читач" as Reader
+actor "Автор" as Author
+actor "Бібліотекар" as Librarian
+actor "Служба доставки" as Delivery
+
+Author --|> Reader
+
+rectangle "Онлайн-бібліотека" {
+  usecase "Зареєструватися" as Register
+
+  usecase "Забронювати книгу" as ReserveBook
+  usecase "Купити книгу" as Buy
+  usecase "Читати онлайн" as ReadOnline
+  usecase "Сплатити штраф" as PayFine
+  usecase "Переглянути історію" as History
+  usecase "Додати книгу" as AddBook
+  usecase "Завантажити цифрову версію" as Upload
+
+  usecase "Створити добірку" as Collection
+
+  usecase "Додати класику" as Classic
+  usecase "Зареєструвати примірник" as RegCopy
+  usecase "Видати книгу" as Issue
+  usecase "Прийняти повернення" as Return
+  usecase "Створити штраф" as Fine
+
+  usecase "Повідомити про прибуття\nв пункт видачі" as Arrive
+
+  usecase "Оформити доставку" as Deliver
+  usecase "Оплатити" as Pay
+}
+
+Unreg --> Register
+
+Reader --> ReserveBook
+Reader --> Buy
+Reader --> ReadOnline
+Reader --> PayFine
+Reader --> History
+Reader --> AddBook
+Reader --> Upload
+
+Author --> Collection
+
+Librarian --> Classic
+Librarian --> RegCopy
+Librarian --> Issue
+Librarian --> Return
+Librarian --> Fine
+
+Delivery --> Arrive
+
+ReserveBook ..> Deliver : <<include>>
+Buy ..> Deliver : <<include>>
+Buy ..> Pay : <<include>>
+Pay ..> ReserveBook : <<extend>>\n(доставка платна)
+@enduml

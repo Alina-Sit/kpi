@@ -1,0 +1,60 @@
+%% Сценарій 2. Бронь із платною прискореною доставкою (extend «Оплатити»)
+%% EARS: 1–7, 10, 16; критерії лаби 1: 4, 8, 9, 11
+sequenceDiagram
+    autonumber
+    actor R as Читач
+    participant UI as Веб-клієнт
+    participant RS as ReservationService
+    participant DP as DeliveryPlanner
+    participant Pay as Платіжний сервіс
+    participant Copy as Copy (repo)
+    participant PP as PickupPoint (repo)
+    participant Res as Reservation (repo)
+    participant Del as Delivery (repo)
+    participant PayR as Payment (repo)
+
+    Note over UI,RS: Крок 1: розрахунок вартості (Дано «прискорена доставка в бібліотеку Б коштує більше 0»)
+    R->>UI: обирає примірник із бібліотеки А, прискорену доставку в бібліотеку Б
+    UI->>+RS: quoteDelivery(copyId, type=express, pickupPointId=Б)
+    RS->>+Copy: findById(copyId)
+    Copy-->>-RS: library_id = А
+    RS->>+PP: findById(pickupPointId)
+    PP-->>-RS: type = library, library_id = Б
+    RS->>RS: validatePointType(type == library) (EARS-7)
+    RS->>+DP: calculateCost(express, from = А, to = Б)
+    DP-->>-RS: cost > 0, speed (1–14 днів)
+    RS-->>-UI: DeliveryQuote(cost, speed)
+    UI-->>R: показує вартість і кнопку «Оплатити»
+
+    Note over UI,RS: Крок 2: оформлення з оплатою
+    R->>UI: підтверджує оплату
+    UI->>+RS: submitReservation(copyId, termDays, type=express, pickupPointId=Б, paymentToken)
+    RS->>RS: validateUser() + checkEligibility() (як у сценарії 1) → eligible = true
+    RS->>+Pay: charge(paymentToken, amount = cost) (EARS-10: оплата до створення броні)
+    Pay-->>-RS: PaymentResult(status, chargeId)
+    alt оплата пройшла (status = succeeded)
+        critical одна транзакція БД
+            RS->>+Res: existsActiveByCopy(copyId) — повторно, бо оплата йшла до 10 с (EARS-5)
+            Res-->>-RS: isReserved
+            RS->>+Res: create(userId, copyId, start_date = сьогодні, end_date = сьогодні + termDays)
+            Res-->>-RS: reservationId
+            RS->>+Del: create(type = express, speed, cost, pickupPointId = Б, reservationId)
+            Del-->>-RS: deliveryId
+            RS->>+PayR: create(deliveryId, amount = cost, kind = prepayment, paid_at = now)
+            PayR-->>-RS: paymentId
+        option isReserved = true: примірник за час оплати забронював інший читач (розбіжність 1)
+            RS->>RS: rollback() — Reservation, Delivery, Payment не створюються
+        end
+        alt транзакцію зафіксовано (commit)
+            RS-->>UI: 201 ReservationCreated(reservationId, deliveryId, paymentId)
+            UI-->>R: «Бронь оформлено, книга приїде в бібліотеку Б»
+        else транзакцію відкочено (rollback)
+            RS->>+Pay: refund(chargeId)
+            Pay-->>-RS: RefundResult(status)
+            RS-->>UI: 409 ReservationRejected(reason = COPY_NOT_AVAILABLE)
+            UI-->>R: «Примірник уже заброньовано, гроші повернуто»
+        end
+    else оплата не пройшла
+        Note over RS: далі як у сценарії 2а
+    end
+    deactivate RS

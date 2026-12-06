@@ -1,0 +1,49 @@
+%% Сценарій 3. У читача вже 3 активні броні
+%% EARS: 1, 16; критерій лаби 1: 1
+sequenceDiagram
+    autonumber
+    actor R as Читач
+    participant UI as Веб-клієнт
+    participant Auth as AuthService
+    participant RS as ReservationService
+    participant Res as Reservation (repo)
+    participant Fine as Fine (repo)
+    participant Del as Delivery (repo)
+    participant Copy as Copy (repo)
+
+    R->>UI: пробує забронювати вільний примірник
+    UI->>+RS: submitReservation(copyId, termDays, type, pickupPointId)
+    RS->>+Auth: validateUser(sessionToken)
+    Auth-->>-RS: userId
+
+    par активні броні читача
+        RS->>+Res: findActiveByUser(userId) [returned_at IS NULL]
+        Res-->>-RS: activeReservations
+        loop для кожної активної броні
+            RS->>+Del: findByReservation(reservationId)
+            Del-->>-RS: received_at
+            RS->>+Copy: findById(copy_id)
+            Copy-->>-RS: book_id
+        end
+    and несплачені штрафи
+        RS->>+Fine: existsUnpaidByUser(userId) [JOIN Reservation, is_paid = false]
+        Fine-->>-RS: hasUnpaidFine
+    and обраний примірник
+        RS->>+Copy: findById(copyId)
+        Copy-->>-RS: CopyDTO(book_id, library_id)
+        RS->>+Res: existsActiveByCopy(copyId)
+        Res-->>-RS: isReserved
+    end
+
+    RS->>RS: checkLimit(activeReservations.size) → activeCount (EARS-1)
+    RS->>RS: checkUnpaidFine(hasUnpaidFine) (EARS-2)
+    RS->>RS: checkOverdue(received_at, end_date, returned_at) (EARS-3, EARS-14)
+    alt activeCount ≥ 3
+        RS->>RS: pickReason() → «ліміт 3 броні» (перша в переліку EARS-16)
+        Note over RS,Del: create() не викликається: ні Reservation, ні Delivery не з'являються
+        RS-->>UI: 409 ReservationRejected(reason = LIMIT_REACHED)
+        UI-->>R: «Ліміт 3 броні»
+    else activeCount < 3
+        Note over RS: далі інші перевірки й створення, як у сценарії 1
+    end
+    deactivate RS

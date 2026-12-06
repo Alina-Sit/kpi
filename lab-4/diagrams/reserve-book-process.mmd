@@ -1,0 +1,142 @@
+---
+config:
+  layout: elk
+  elk:
+    mergeEdges: false
+    nodePlacementStrategy: BRANDES_KOEPF
+---
+%% Activity-діаграма процесу UC «Забронювати книгу» (lab-2), узгоджено з sequence lab-3
+%% Доріжки: Читач, Система, Платіжний сервіс
+%% Нотація: ⟶ потік керування; - - ✉ - -> повідомлення між учасниками;
+%%   помаранчевий блок «✉ Надіслати …» send signal; прапорець з вирізом зліва accept event;
+%%   пісочний годинник: подія часу; смуга: fork/join; ◉ кінець процесу; ⊗ кінець гілки (flow final)
+flowchart TB
+    subgraph LR_["Читач"]
+        direction TB
+        R0@{ shape: f-circ, label: "start" }
+        R1["Обирає примірник, термін (днів)<br/>і тип доставки"]
+        RS["✉ Надіслати submitReservation"]
+        RW{"Що надійшло<br/>від системи?"}
+        RQ>"Отримує вартість доставки"]
+        DR{"Підтвердити<br/>оплату?"}
+        R2["✉ Надіслати confirmPayment(paymentToken)"]
+        ENDRC@{ shape: dbl-circ, label: "оформлення скасовано" }
+        TRW@{ shape: hourglass, label: "сесія завершилась" }
+        ROK>"Отримує «Бронь оформлено»"]
+        RREJ>"Отримує відмову з причиною"]
+        ENDOK@{ shape: dbl-circ, label: "бронь є" }
+        ENDREJ@{ shape: dbl-circ, label: "броні немає" }
+    end
+
+    subgraph LS["Система (ReservationService)"]
+        direction TB
+        S0>"Прийняти submitReservation"]
+        S1["validateUser(sessionToken)"]
+        F1@{ shape: fork, label: " " }
+        P1["Активні броні читача<br/>(для кожної: received_at, book_id)"]
+        P2["Несплачений штраф<br/>[JOIN Reservation]"]
+        P3["Обраний примірник: library_id,<br/>existsActiveByCopy"]
+        J1@{ shape: fork, label: " " }
+        DC{"Порушено правило<br/>EARS-5, EARS-7<br/>або EARS-16?"}
+        DT{"Тип доставки?"}
+        DSP{"Пункт = бібліотека<br/>примірника? (EARS-8)"}
+        T1["Транзакція: Reservation +<br/>Delivery self_pickup, cost 0, speed 0"]
+        SQ["quoteDelivery: calculateCost(express, А → Б)"]
+        SSQ["✉ Надіслати DeliveryQuote(cost)"]
+        EVC{"Що настало<br/>раніше?"}
+        ACONF>"Прийняти confirmPayment(paymentToken)"]
+        TCONF@{ shape: hourglass, label: "сесія завершилась (30 хв, NFR)" }
+        ENDCANCEL@{ shape: dbl-circ, label: "оформлення скасовано" }
+        SCH["✉ Надіслати charge(paymentToken, cost)<br/>(EARS-10: оплата до броні)"]
+        EVP{"Що настало<br/>раніше?"}
+        ARES>"Отримати PaymentResult"]
+        TMO@{ shape: hourglass, label: "10 с без відповіді (NFR «Оплата»)" }
+        DST{"status?"}
+        SREF2["✉ Надіслати refund(paymentToken)<br/>(без очікування відповіді)"]
+        T3["Транзакція: повторно existsActiveByCopy (EARS-5)"]
+        DFREE2{"Примірник<br/>ще вільний?"}
+        T3B["Reservation + Delivery slow, cost 0,<br/>той самий пункт, без Payment; commit"]
+        RB2["rollback: нічого не створено"]
+        T2["Транзакція: повторно existsActiveByCopy (EARS-5)"]
+        DFREE{"Примірник<br/>ще вільний?"}
+        T2B["Reservation + Delivery express +<br/>Payment(prepayment); commit"]
+        RB["rollback: нічого не створено"]
+        SREF["✉ Надіслати refund(chargeId)"]
+        EVR{"Що настало<br/>раніше?"}
+        AREF>"Отримати RefundResult"]
+        TREF@{ shape: hourglass, label: "10 с без відповіді" }
+        SOK["✉ Надіслати 201 ReservationCreated"]
+        SREJ["✉ Надіслати 409 ReservationRejected(причина)"]
+    end
+
+    subgraph LP["Платіжний сервіс (зовнішня система)"]
+        direction TB
+        PA>"Отримати charge"]
+        PB["Провести списання"]
+        PC["✉ Надіслати PaymentResult(status)"]
+        PE@{ shape: cross-circ, label: " " }
+        PRA>"Отримати refund"]
+        PRB["Повернути кошти, якщо їх списано"]
+        PRC["✉ Надіслати RefundResult(status)"]
+        PRE@{ shape: cross-circ, label: " " }
+    end
+
+    %% Потік керування
+    R0 --> R1 --> RS --> RW
+    RW -- "вартість" --> RQ
+    RW -- "201" --> ROK
+    RW -- "409" --> RREJ
+    RW -- "⧗ сесія завершилась (30 хв)" --> TRW --> ENDRC
+    R2 --> RW
+    S0 --> S1 --> F1
+    F1 --> P1 & P2 & P3
+    P1 & P2 & P3 --> J1
+    J1 --> DC
+    DC -- "так: перша причина EARS-16,<br/>COPY_NOT_AVAILABLE (EARS-5)<br/>або PICKUP_POINT_NOT_ALLOWED (EARS-7)" --> SREJ
+    DC -- "ні" --> DT
+    DT -- "self_pickup" --> DSP
+    DSP -- "так" --> T1 --> SOK
+    DSP -- "ні: PICKUP_POINT_NOT_ALLOWED" --> SREJ
+    DT -- "slow" --> T3
+    DT -- "express" --> SQ --> SSQ --> EVC
+    RQ --> DR
+    DR -- "так" --> R2
+    DR -- "ні" --> ENDRC
+    EVC -- "підтвердження" --> ACONF --> SCH
+    EVC -- "⧗ сесія завершилась (30 хв)" --> TCONF --> ENDCANCEL
+    SCH --> EVP
+    EVP -- "відповідь" --> ARES --> DST
+    EVP -- "⧗ 10 с без відповіді" --> TMO --> SREF2 --> T3
+    DST -- "declined (EARS-11)" --> T3
+    DST -- "succeeded" --> T2 --> DFREE
+    DFREE -- "так" --> T2B --> SOK
+    DFREE -- "ні" --> RB --> SREF --> EVR
+    EVR -- "відповідь" --> AREF --> SREJ
+    EVR -- "⧗ 10 с без відповіді" --> TREF --> SREJ
+    T3 --> DFREE2
+    DFREE2 -- "так" --> T3B --> SOK
+    DFREE2 -- "ні: COPY_NOT_AVAILABLE" --> RB2 --> SREJ
+    ROK --> ENDOK
+    RREJ --> ENDREJ
+
+    PA --> PB --> PC --> PE
+    PRA --> PRB --> PRC --> PRE
+
+    %% Повідомлення між учасниками
+    RS -. "✉ submitReservation" .-> S0
+    R2 -. "✉ confirmPayment" .-> ACONF
+    SSQ -. "✉ DeliveryQuote" .-> RQ
+    SCH -. "✉ charge" .-> PA
+    PC -. "✉ PaymentResult" .-> ARES
+    SREF -. "✉ refund" .-> PRA
+    SREF2 -. "✉ refund" .-> PRA
+    PRC -. "✉ RefundResult" .-> AREF
+    SOK -. "✉ 201" .-> ROK
+    SREJ -. "✉ 409 + причина" .-> RREJ
+
+    classDef send fill:#fff4e0,stroke:#d9822b,stroke-width:2px;
+    classDef recv fill:#e8f2ff,stroke:#2b6cd9,stroke-width:2px;
+    classDef time fill:#f3e8ff,stroke:#7a3fd9;
+    class RS,R2,SSQ,SCH,SREF,SREF2,SOK,SREJ,PC,PRC send;
+    class S0,RQ,ROK,RREJ,ACONF,ARES,AREF,PA,PRA recv;
+    class TCONF,TMO,TREF,TRW time;
