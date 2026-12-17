@@ -1,0 +1,54 @@
+%% Сценарій 4 (Структура сценарію). Порушено одну з інших умов
+%% EARS: 2, 3, 4, 6, 14, 16; критерії лаби 1: 2, 6
+%% Кожен рядок таблиці «Приклади» відповідає одній гілці alt
+sequenceDiagram
+    autonumber
+    actor R as Читач
+    participant UI as Веб-клієнт
+    participant Auth as AuthService
+    participant RS as ReservationService
+    participant Res as Reservation (repo)
+    participant Fine as Fine (repo)
+    participant Del as Delivery (repo)
+    participant Copy as Copy (repo)
+
+    R->>UI: пробує забронювати вільний примірник на termDays
+    UI->>+RS: submitReservation(copyId, termDays, type, pickupPointId)
+    RS->>+Auth: validateUser(sessionToken)
+    Auth-->>-RS: userId
+
+    par активні броні читача (менше 3)
+        RS->>+Res: findActiveByUser(userId)
+        Res-->>-RS: activeReservations (end_date, returned_at, copy_id)
+        loop для кожної активної броні
+            RS->>+Del: findByReservation(reservationId)
+            Del-->>-RS: received_at
+            RS->>+Copy: findById(copy_id)
+            Copy-->>-RS: book_id
+        end
+    and несплачені штрафи
+        RS->>+Fine: existsUnpaidByUser(userId) [JOIN Reservation, is_paid = false]
+        Fine-->>-RS: hasUnpaidFine
+    and обраний примірник
+        RS->>+Copy: findById(copyId)
+        Copy-->>-RS: CopyDTO(book_id, library_id)
+        RS->>+Res: existsActiveByCopy(copyId) (EARS-5)
+        Res-->>-RS: isReserved
+    end
+
+    RS->>RS: evaluateRules() у порядку EARS-16
+    alt є штраф з is_paid = false (EARS-2)
+        RS-->>UI: 409 ReservationRejected(reason = UNPAID_FINE)
+        UI-->>R: «Є несплачений штраф»
+    else є бронь: received_at заповнене, end_date минула, returned_at порожнє (EARS-3, EARS-14)
+        RS-->>UI: 409 ReservationRejected(reason = OVERDUE_RESERVATION)
+        UI-->>R: «Є прострочена бронь»
+    else активна бронь на примірник тієї ж книги, book_id збігається (EARS-4)
+        RS-->>UI: 409 ReservationRejected(reason = BOOK_ALREADY_RESERVED)
+        UI-->>R: «На цю книгу вже є бронь»
+    else termDays > 183, напр. 200 (EARS-6)
+        RS-->>UI: 409 ReservationRejected(reason = TERM_TOO_LONG)
+        UI-->>R: «Термін понад 183 дні»
+    end
+    Note over RS,Copy: У жодній гілці create() не викликається: ні Reservation, ні Delivery не з'являються
+    deactivate RS
